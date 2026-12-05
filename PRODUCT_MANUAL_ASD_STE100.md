@@ -662,3 +662,4 @@ The system provides mathematical optimization, regulatory compliance, and ERP au
 The platform removes manual bottleneck operations and prevents severe road transport fines.
 The platform delivers 2.0 to 2.5 Crore INR in net financial benefit each year.
 All personnel must execute operations according to the standard operating procedures in this manual.
+
