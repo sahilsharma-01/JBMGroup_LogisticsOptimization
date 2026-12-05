@@ -83,6 +83,8 @@ export function buildHandlingUnits(orders, { getPart, getCustomer, deckMaterial 
         priority: order.priority,
         dueTime: order.dueTime,
         poNumber: order.poNumber,
+        sapRef: order.sapRef,
+        assetType: order.assetType || null,
         containerType: order.containerType,
         packagingCode: spec.code,
         partCategory: part.category,
@@ -327,12 +329,24 @@ function placeFootprint(surface, item, targetX, weights, balance, bounds = {}, u
   const mid = surface.widthMm / 2;
   const pads = usePadding && item.clearanceMm > 0 ? [item.clearanceMm, 0] : [0];
 
+  // Lane density: units per metre of deck length if the whole width were tiled
+  // in this orientation. With laneFirst, the denser lane is tried first (two
+  // 1000 mm trolleys across a 2500 mm deck, not one 1500 mm) and the other
+  // orientation is only a fallback. Scoring each unit alone can turn them the
+  // wrong way and lose a row in four; but on mixed loads the turned pattern can
+  // leave better floor for stacked bins, so the orchestrator tries both.
+  const density = o => Math.floor((surface.widthMm + 0.5) / o.w) / o.l;
+
   for (const pad of pads) {
     const need = { l: item.l + pad, w: item.w + pad };
-    const orientations = item.rotatableYaw && need.l !== need.w
+    const both = item.rotatableYaw && need.l !== need.w
       ? [{ l: need.l, w: need.w, rotated: false }, { l: need.w, w: need.l, rotated: true }]
       : [{ l: need.l, w: need.w, rotated: false }];
+    const passes = weights.laneFirst && both.length === 2 && density(both[0]) !== density(both[1])
+      ? [...both].sort((a, b) => density(b) - density(a)).map(o => [o]) // denser lane first, other only as fallback
+      : [both];
 
+    for (const orientations of passes) {
     let best = null;
 
     surface.freeRects.forEach(fr => {
@@ -377,6 +391,7 @@ function placeFootprint(surface, item, targetX, weights, balance, bounds = {}, u
     });
 
     if (best) return best;
+    }
   }
 
   return null;
@@ -427,6 +442,7 @@ export function packRun(vehicle, units, options) {
     weightBias = 'heavyCentre',
     sortOrder = 'heavyFirst',
     blockOffsetFraction = 0,
+    laneFirst = false,
     enforceLifo = true,
     allowStacking = true,
     allowRotation = true,
@@ -499,7 +515,7 @@ export function packRun(vehicle, units, options) {
     }));
   };
 
-  const floorWeights = { wTargetX: 1.0, wLateral: 2.2, wWall: 0.18, wFit: 0.22, wForward: 0.05 };
+  const floorWeights = { wTargetX: 1.0, wLateral: 2.2, wWall: 0.18, wFit: 0.22, wForward: 0.05, laneFirst };
   const voidWeights = { wTargetX: 0.8, wLateral: 1.6, wWall: 0.1, wFit: 0.3, wForward: 0.02 };
 
   /** Expose the clear airspace above a finished stack as a support surface. */
@@ -690,7 +706,9 @@ export function packRun(vehicle, units, options) {
       if (u.topLoadCapacityKg > 0 && tiersUsed < u.maxTiers) {
         exposeTop(`TOP-${u.huId}`, surf.y + u.h, tiersUsed,
           { x: spot.x, z: spot.z, l: spot.l, w: spot.w },
-          Math.min(u.topLoadCapacityKg, (u.maxTiers - tiersUsed) * u.grossKg),
+          // Everything stacked on this unit also bears on the units below it, so its
+          // top can never offer more than the surface it sits on has left.
+          Math.min(u.topLoadCapacityKg, (u.maxTiers - tiersUsed) * u.grossKg, surf.capacityKg),
           u, false);
       }
       seated = true;

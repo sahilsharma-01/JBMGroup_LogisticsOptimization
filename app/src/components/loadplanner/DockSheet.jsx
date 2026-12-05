@@ -1,21 +1,67 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { encodeBarcodePattern, getUnitBarcode } from '../../data/barcode'
+
+function BarcodeMiniSvg({ code }) {
+  const bars = useMemo(() => encodeBarcodePattern(code), [code])
+  const rects = []
+  const QUIET = 10 // Code 128 needs ≥10 modules of quiet zone each side to scan
+  let x = QUIET
+  bars.forEach((w, idx) => {
+    if (idx % 2 === 0) rects.push({ x, w })
+    x += w
+  })
+  return (
+    <div className="ds-barcode-cell">
+      <svg viewBox={`0 0 ${x + QUIET} 20`} className="ds-barcode-svg" preserveAspectRatio="none" shapeRendering="crispEdges" role="img" aria-label={`Barcode ${code}`}>
+        {rects.map((r, i) => (
+          <rect key={i} x={r.x} y={0} width={r.w} height={20} fill="#0f172a" />
+        ))}
+      </svg>
+      <span className="ds-barcode-txt">{code}</span>
+    </div>
+  )
+}
 
 // ============================================================================
-// DOCK SHEET
+// DOCK SHEET — Operator Loading Sequence & Pre-Placement Barcode Scan
 // ============================================================================
-export default function DockSheet({ plan, onSelectUnit, selectedHuId }) {
+export default function DockSheet({
+  plan,
+  onSelectUnit,
+  selectedHuId,
+  scannedIds,
+  onToggleScan,
+  onScanCode,
+}) {
   const [mode, setMode] = useState('load')
+  const [scanInput, setScanInput] = useState('')
+  const [scanMsg, setScanMsg] = useState(null)
+
   const rows = mode === 'load' ? plan.loadSequence : plan.unloadSequence
+  const scannedCount = rows.filter(p => scannedIds?.has(p.huId)).length
+
+  const handleScanSubmit = (e) => {
+    e.preventDefault()
+    const code = scanInput.trim().toUpperCase()
+    if (!code) return
+    const ok = onScanCode ? onScanCode(code) : false
+    if (ok) {
+      setScanMsg({ tone: 'ok', text: `Verified & cleared for placement: ${code}` })
+      setScanInput('')
+    } else {
+      setScanMsg({ tone: 'bad', text: `Barcode "${code}" not found in this load plan` })
+    }
+  }
 
   return (
     <div className="lp-panel">
       <div className="lp-panel-head">
         <div>
-          <h4>{mode === 'load' ? 'Loading sequence' : 'Unloading sequence'}</h4>
+          <h4>{mode === 'load' ? 'Loading sequence & barcode scan' : 'Unloading sequence'}</h4>
           <p>
             {mode === 'load'
-              ? 'Built bulkhead-first, bottom tier before top tier. Hand this to the forklift operator.'
-              : 'Reverse of the loading order. Drop 1 comes off first with no re-handling of later consignments.'}
+              ? 'Operator scans each trolley/bin/loose barcode before placing it at the assigned position.'
+              : 'Reverse of the loading order. Drop 1 comes off first with no re-handling.'}
           </p>
         </div>
         <div className="chip-group">
@@ -28,62 +74,78 @@ export default function DockSheet({ plan, onSelectUnit, selectedHuId }) {
         </div>
       </div>
 
-      <div className="lp-drops">
-        {plan.drops.map(d => (
-          <div key={d.customerId} className="lp-drop">
-            <span className="lp-drop-seq">Drop {d.dropSeq}</span>
-            <strong>{d.code}</strong>
-            <span>{d.plant}</span>
-            <span>{d.units} units · {(d.weightKg / 1000).toFixed(2)} t · {d.distanceKm} km · due {d.earliestDue}</span>
-          </div>
-        ))}
+      <div className="ste-box ste-box-inline" style={{ marginBottom: 10 }}>
+        <span><strong>Does:</strong> Guides the operator to load each item in order.</span>
+        <span><strong>How:</strong> Scan each barcode before you put the item in its slot.</span>
+        <span><strong>Solves:</strong> Stops wrong placement and missed units.</span>
       </div>
+
+      {/* Operator Barcode Scanner Bar */}
+      <form className="ds-scan-bar" onSubmit={handleScanSubmit}>
+        <input
+          className="ds-scan-input"
+          placeholder="Scan barcode before placement (e.g. JBM-TR1500-01) and press Enter…"
+          value={scanInput}
+          onChange={e => setScanInput(e.target.value)}
+        />
+        <button type="submit" className="btn btn-primary btn-sm">
+          Verify Scan
+        </button>
+        <div className={`ds-scan-progress ${scannedCount === rows.length && rows.length > 0 ? 'done' : ''}`}>
+          {scannedCount} / {rows.length} Scanned
+        </div>
+      </form>
+
+      {scanMsg && (
+        <div className={`ds-scan-msg ${scanMsg.tone}`}>{scanMsg.text}</div>
+      )}
 
       <div className="compact-table-container">
         <table className="compact-enterprise-table">
           <thead>
             <tr>
               <th>#</th>
+              <th>Barcode</th>
               <th>Position</th>
-              <th>Handling unit</th>
-              <th>Part</th>
-              <th>Consignee</th>
-              <th>Pcs</th>
+              <th>Unit</th>
               <th>Mass</th>
               <th>Approach</th>
-              <th>Notes</th>
+              <th>Scan Status</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(p => (
-              <tr
-                key={p.huId}
-                className={selectedHuId === p.huId ? 'row-active' : ''}
-                onClick={() => onSelectUnit(p.huId)}
-              >
-                <td><span className="seq-badge">{mode === 'load' ? p.loadSeq : p.unloadSeq}</span></td>
-                <td className="font-mono text-bold">{p.address}</td>
-                <td className="font-mono">{p.huId}</td>
-                <td>
-                  <div className="text-bold">{p.partNo}</div>
-                  <div className="lp-sub">{p.partName}</div>
-                </td>
-                <td><span className="oem-chip">{p.customerCode}</span> <span className="lp-sub">drop {p.dropSeq}</span></td>
-                <td>{p.pieces || '—'}</td>
-                <td className="font-mono">{Math.round(p.grossKg)} kg</td>
-                <td className="lp-sub">{p.forkliftSide}</td>
-                <td className="lp-sub">
-                  {[
-                    p.rotated ? 'turned 90°' : null,
-                    p.tight ? 'tight fit — no working gap' : null,
-                    p.topLoadCapacityKg === 0 ? 'do not stack' : null,
-                    p.esd ? 'ESD protocol' : null,
-                    p.isReturnAsset ? 'empty returnable' : null,
-                    p.placedBy === 'air-void' ? 'seated in airspace' : null,
-                  ].filter(Boolean).join(' · ') || '—'}
-                </td>
-              </tr>
-            ))}
+            {rows.map(p => {
+              const code = getUnitBarcode(p)
+              const scanned = Boolean(scannedIds?.has(p.huId))
+              return (
+                <tr
+                  key={p.huId}
+                  className={`${selectedHuId === p.huId ? 'row-active' : ''} ${scanned ? 'row-scanned' : ''}`}
+                  onClick={() => onSelectUnit(p.huId)}
+                >
+                  <td><span className="seq-badge">{mode === 'load' ? p.loadSeq : p.unloadSeq}</span></td>
+                  <td><BarcodeMiniSvg code={code} /></td>
+                  <td className="font-mono text-bold">{p.address}</td>
+                  <td>
+                    <div className="text-bold">{p.partName}</div>
+                    <div className="lp-sub">{p.l}×{p.w}×{p.h} mm{p.rotated ? ' · rotated 90°' : ''}</div>
+                  </td>
+                  <td className="font-mono">{Math.round(p.grossKg)} kg</td>
+                  <td className="lp-sub">{p.forkliftSide}</td>
+                  <td onClick={e => e.stopPropagation()}>
+                    {onToggleScan && (
+                      <button
+                        type="button"
+                        className={`ds-scan-btn ${scanned ? 'scanned' : ''}`}
+                        onClick={() => onToggleScan(p.huId)}
+                      >
+                        {scanned ? '✓ Scanned' : 'Scan'}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>

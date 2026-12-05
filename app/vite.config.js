@@ -8,6 +8,8 @@ export default defineConfig({
     host: '0.0.0.0',
     port: process.env.PORT ? parseInt(process.env.PORT, 10) : 5174,
     strictPort: false,
+    // Only used by the later-phase dock pages: `npm run server` in a second terminal.
+    proxy: { '/api': 'http://localhost:8787' },
   },
   preview: {
     host: '0.0.0.0',

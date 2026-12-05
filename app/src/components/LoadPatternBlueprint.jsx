@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { getUnitBarcode } from '../data/barcode'
 
 // ============================================================================
 // LOAD PATTERN BLUEPRINT
@@ -41,7 +42,7 @@ function Dim({ x1, y1, x2, y2, label, offset = 0, vertical = false }) {
 }
 
 export default function LoadPatternBlueprint({ plan, selectedHuId, onSelectUnit }) {
-  const [labelMode, setLabelMode] = useState('unit')
+  const [labelMode, setLabelMode] = useState('barcode')
 
   const tiers = useMemo(() => {
     if (!plan || plan.empty) return []
@@ -58,40 +59,49 @@ export default function LoadPatternBlueprint({ plan, selectedHuId, onSelectUnit 
   const W = deck.widthMm
   const H = deck.heightMm
 
+  const kindOf = (p) => {
+    if (p.color === '#2563eb' || p.packagingCode?.startsWith('TR')) return 'trolley'
+    if (p.color === '#d97706' || p.partNo === 'LOOSE') return 'loose'
+    return 'bins'
+  }
+
   const colourOf = (p) => {
     if (plan.validation.issues.some(i => i.huId === p.huId)) return '#fecaca'
-    if (p.isReturnAsset) return '#e2e8f0'
-    if (p.topLoadCapacityKg === 0) return '#fef3c7'
-    return '#dbeafe'
+    const k = kindOf(p)
+    if (k === 'trolley') return '#dbeafe'
+    if (k === 'loose') return '#fef3c7'
+    return '#ccfbf1'
   }
   const strokeOf = (p) => {
     if (plan.validation.issues.some(i => i.huId === p.huId)) return '#dc2626'
-    if (p.topLoadCapacityKg === 0) return '#d97706'
-    return '#1d4ed8'
+    const k = kindOf(p)
+    if (k === 'trolley') return '#2563eb'
+    if (k === 'loose') return '#d97706'
+    return '#0d9488'
   }
 
   const labelOf = (p) => {
-    switch (labelMode) {
-      case 'part': return p.partNo.replace(/^JBM-/, '')
-      case 'mass': return `${Math.round(p.grossKg)} kg`
-      case 'consignee': return p.customerCode
-      case 'seq': return `#${plan.loadSequence.find(s => s.huId === p.huId)?.loadSeq ?? ''}`
-      default: return shortId(p.huId)
-    }
+    if (labelMode === 'mass') return `${Math.round(p.grossKg)} kg`
+    if (labelMode === 'seq') return `#${plan.loadSequence.find(s => s.huId === p.huId)?.loadSeq ?? ''}`
+    return getUnitBarcode(p).replace(/^JBM-/, '')
   }
 
   return (
     <div className="bp-wrap">
       <div className="bp-head">
         <div>
-          <h4>Load pattern sheet</h4>
+          <h4>2D Truck Floor &amp; Side View</h4>
           <p>
-            {plan.vehicle.name} · clear internal {L} × {W} × {H} mm · {plan.kpi.unitsPlaced} handling units ·
-            {' '}all coordinates in mm from the bulkhead (x) and the left wall (z)
+            {plan.vehicle.name} · {plan.kpi.unitsPlaced} units placed · Front cab on left, rear doors on right
           </p>
         </div>
-        <div className="chip-group">
-          {[['unit', 'Unit ID'], ['part', 'Part no.'], ['mass', 'Mass'], ['consignee', 'Consignee'], ['seq', 'Load seq']].map(([id, label]) => (
+        <div className="chip-group" style={{ alignItems: 'center' }}>
+          <span className="lv-simple-legend" style={{ marginRight: 6 }}>
+            <span><i style={{ background: '#2563eb' }} />Trolley</span>
+            <span><i style={{ background: '#0d9488' }} />Bins</span>
+            <span><i style={{ background: '#d97706' }} />Loose</span>
+          </span>
+          {[['barcode', 'Barcode'], ['seq', 'Load #'], ['mass', 'Weight']].map(([id, label]) => (
             <button
               key={id}
               className={`filter-chip-compact ${labelMode === id ? 'active' : ''}`}
@@ -107,8 +117,8 @@ export default function LoadPatternBlueprint({ plan, selectedHuId, onSelectUnit 
       {/* ---------- side elevation ---------- */}
       <div className="bp-sheet">
         <div className="bp-sheet-title">
-          <strong>Side elevation</strong>
-          <span>Looking at the left (driver) side · bulkhead on the left, doors on the right</span>
+          <strong>Side View (Stacking Height)</strong>
+          <span>Cab on left → Rear doors on right</span>
         </div>
         <svg
           className="bp-svg"

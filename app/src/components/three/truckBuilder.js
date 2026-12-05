@@ -255,24 +255,43 @@ function buildCab({ width, deckHeight, regNo }) {
   strip.position.set(0, ch * 0.3, 0)
   g.add(strip)
 
-  // driver, so scale and the cab interior read correctly
+  // driver + steering wheel + dashboard, so scale and cab interior read clearly
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.34, 4, 10), MAT.cloth)
   torso.position.set(-cl * 0.1, ch * 0.56, cw * 0.26)
   g.add(torso)
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), MAT.skin)
   head.position.set(-cl * 0.1, ch * 0.78, cw * 0.26)
   g.add(head)
+  const dash = box(0.32, 0.22, cw * 0.86, MAT.chassis)
+  dash.position.set(-cl * 0.34, ch * 0.44, 0)
+  g.add(dash)
+  const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.02, 8, 18), MAT.rubber)
+  steeringWheel.rotation.y = Math.PI / 2
+  steeringWheel.rotation.x = 0.35
+  steeringWheel.position.set(-cl * 0.24, ch * 0.58, cw * 0.26)
+  g.add(steeringWheel)
 
   // lower painted section
   const lower = box(cl * 1.005, ch * 0.3, cw * 1.004, MAT.cabLower)
   lower.position.set(0, ch * 0.15, 0)
   g.add(lower)
 
-  // windscreen, slightly raked
+  // windscreen, slightly raked + twin wipers + A-pillar grab handles
   const ws = box(0.06, ch * 0.42, cw * 0.9, MAT.glass)
   ws.position.set(-cl / 2 + 0.02, ch * 0.66, 0)
   ws.rotation.z = -0.05
   g.add(ws)
+  ;[-0.36, 0.36].forEach(zOff => {
+    const wiper = box(0.02, 0.38, 0.025, MAT.rubber)
+    wiper.position.set(-cl / 2 - 0.015, ch * 0.55, zOff)
+    wiper.rotation.x = 0.28
+    g.add(wiper)
+  })
+  ;[-1, 1].forEach(s => {
+    const grab = box(0.03, 0.42, 0.03, MAT.chrome)
+    grab.position.set(-cl / 2 + 0.02, ch * 0.56, s * (cw * 0.48))
+    g.add(grab)
+  })
 
   // side windows
   ;[-1, 1].forEach(s => {
@@ -329,14 +348,20 @@ function buildCab({ width, deckHeight, regNo }) {
   frontTape.position.set(-cl / 2 - 0.26, 0.2, 0)
   g.add(frontTape)
 
-  // mirrors
+  // twin-arm ORVM mirrors + blind-spot mirror
   ;[-1, 1].forEach(s => {
-    const arm = box(0.04, 0.04, 0.26, MAT.steel)
-    arm.position.set(-cl / 2 + 0.1, ch * 0.78, (s * cw) / 2 + 0.13)
-    g.add(arm)
-    const mirror = box(0.06, 0.26, 0.14, MAT.cabLower)
-    mirror.position.set(-cl / 2 + 0.1, ch * 0.72, (s * cw) / 2 + 0.26)
+    const armTop = box(0.04, 0.035, 0.28, MAT.steel)
+    armTop.position.set(-cl / 2 + 0.1, ch * 0.8, s * (cw / 2 + 0.13))
+    g.add(armTop)
+    const armBot = box(0.04, 0.035, 0.28, MAT.steel)
+    armBot.position.set(-cl / 2 + 0.1, ch * 0.64, s * (cw / 2 + 0.13))
+    g.add(armBot)
+    const mirror = box(0.06, 0.3, 0.14, MAT.cabLower)
+    mirror.position.set(-cl / 2 + 0.1, ch * 0.72, s * (cw / 2 + 0.27))
     g.add(mirror)
+    const spotMirror = box(0.05, 0.11, 0.12, MAT.rubber)
+    spotMirror.position.set(-cl / 2 + 0.1, ch * 0.54, s * (cw / 2 + 0.25))
+    g.add(spotMirror)
   })
 
   // number plate
@@ -346,10 +371,13 @@ function buildCab({ width, deckHeight, regNo }) {
   plate.position.set(-cl / 2 - 0.27, 0.42, 0)
   g.add(plate)
 
-  // exhaust stack behind the cab
+  // exhaust stack behind the cab with perforated heat shield
   const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 2.3, 14), MAT.chrome)
   stack.position.set(cl / 2 - 0.1, 1.15, -cw / 2 + 0.14)
   g.add(stack)
+  const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.105, 1.35, 12, 1, true), MAT.steel)
+  shield.position.set(cl / 2 - 0.1, 1.05, -cw / 2 + 0.14)
+  g.add(shield)
 
   // air horns on the roof
   ;[-1, 1].forEach(s => {
@@ -388,18 +416,30 @@ function buildBody({ L, W, H, showTarp, operator, sideOpacity = 1 }) {
   deck.receiveShadow = true
   g.add(deck)
 
-  // deck edge rails
+  // deck edge rails + lashing D-ring anchors
   ;[-1, 1].forEach(s => {
     const rail = box(L, 0.1, 0.07, MAT.deckEdge)
     rail.position.set(0, -0.02, (s * W) / 2)
     g.add(rail)
+    const ringCount = Math.max(4, Math.round(L / 1.4))
+    for (let i = 0; i < ringCount; i += 1) {
+      const rx = -L / 2 + ((i + 0.5) * L) / ringCount
+      const anchor = box(0.06, 0.03, 0.05, MAT.steel)
+      anchor.position.set(rx, 0.02, s * (W / 2 - 0.04))
+      g.add(anchor)
+    }
   })
 
-  // headboard
+  // headboard with vertical corrugated steel ribs
   const head = box(0.1, H, W, seeThrough(plankMat))
   head.position.set(-L / 2 - 0.05, H / 2, 0)
   head.castShadow = sideOpacity >= 1
   g.add(head)
+  for (let i = -2; i <= 2; i += 1) {
+    const rib = box(0.04, H * 0.94, 0.06, MAT.post)
+    rib.position.set(-L / 2 - 0.1, H / 2, (i * W) / 5.5)
+    g.add(rib)
+  }
   const headCap = box(0.14, 0.09, W + 0.04, MAT.post)
   headCap.position.set(-L / 2 - 0.05, H, 0)
   g.add(headCap)
@@ -429,12 +469,17 @@ function buildBody({ L, W, H, showTarp, operator, sideOpacity = 1 }) {
     top.position.set(0, H, z)
     g.add(top)
 
-    // AIS-090 side conspicuity tape, white
+    // AIS-090 side conspicuity tape, white + amber side-marker LEDs
     const tape = box(L * 0.97, 0.06, 0.02, new THREE.MeshStandardMaterial({
       map: tapeTexture('#f6f6f1', '#e3e3dc', 16), roughness: 0.3,
     }))
     tape.position.set(0, H * 0.3 + 0.07, z + s * 0.035)
     g.add(tape)
+    for (let i = 0; i < 4; i += 1) {
+      const marker = box(0.08, 0.035, 0.02, MAT.lampAmber)
+      marker.position.set(-L * 0.38 + (i * L * 0.76) / 3, 0.08, z + s * 0.04)
+      g.add(marker)
+    }
   })
 
   // rear tailgate with the lettering panel, hinged slightly open
@@ -558,12 +603,24 @@ function buildChassis({ L, W, deckHeight, frontX, rearX, axleScene, articulated,
     g.add(brace)
   }
 
-  // fuel tank and air tanks on the left rail
+  // fuel tank with stainless straps & filler cap + AdBlue/DEF tank
   const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 1.5, 18), MAT.chrome)
   tank.rotation.x = Math.PI / 2
   tank.rotation.z = Math.PI / 2
   tank.position.set(frontX + 1.5, -0.34, -railZ - 0.26)
   g.add(tank)
+  ;[-0.48, 0.48].forEach(dx => {
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.015, 6, 20), MAT.steel)
+    strap.rotation.y = Math.PI / 2
+    strap.position.set(frontX + 1.5 + dx, -0.34, -railZ - 0.26)
+    g.add(strap)
+  })
+  const adblue = box(0.42, 0.38, 0.36, MAT.rubber)
+  adblue.position.set(frontX + 0.48, -0.34, -railZ - 0.24)
+  g.add(adblue)
+  const adblueCap = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.04, 10), MAT.post)
+  adblueCap.position.set(frontX + 0.48, -0.14, -railZ - 0.32)
+  g.add(adblueCap)
 
   ;[0, 1].forEach(i => {
     const air = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.62, 14), MAT.steel)

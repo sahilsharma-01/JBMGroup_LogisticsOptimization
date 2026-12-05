@@ -1,43 +1,61 @@
 import { useEffect, useMemo, useState } from 'react'
-import {
-  pendingOrders, customers, fleet, vehicleTypes,
-  getCustomer, getPart, getVehicleType, getPriorityColor,
-} from '../data/seedData'
+import { vehicleTypes, getCustomer, getPart, getVehicleType } from '../data/seedData'
 import { withVehicleOverrides, resolveVehicle } from '../engine/specs'
-import {
-  solveLoadPlan, recommendConsolidation, rankVehicles, planFleetSplit, buildRecommendations,
-} from '../engine/loadPlan'
+import { solveLoadPlan, rankVehicles, planFleetSplit } from '../engine/loadPlan'
 import LoadViewport3D from '../components/LoadViewport3D'
 import LoadPatternBlueprint from '../components/LoadPatternBlueprint'
-import StabilityPanel from '../components/loadplanner/StabilityPanel'
-import SecuringPanel from '../components/loadplanner/SecuringPanel'
 import DockSheet from '../components/loadplanner/DockSheet'
-import DiagnosticsPanel from '../components/loadplanner/DiagnosticsPanel'
-import AnalyticsPanel from '../components/loadplanner/AnalyticsPanel'
-import RideSimulator from '../components/loadplanner/RideSimulator'
-import CargoInputPanel from '../components/loadplanner/CargoInputPanel'
 import VehicleInputPanel from '../components/loadplanner/VehicleInputPanel'
-import IntelligenceRail from '../components/loadplanner/IntelligenceRail'
-import { inr, kg } from '../components/loadplanner/format'
+import LoadBuilderPanel, { buildCustomUnit } from '../components/loadplanner/LoadBuilderPanel'
+import OptimizationReturnPanel from '../components/loadplanner/OptimizationReturnPanel'
+import { getUnitBarcode } from '../data/barcode'
+import SapImportPanel from '../components/loadplanner/SapImportPanel'
+import { PLANNER_STORE_KEY } from '../data/plannerStore'
 
-const STAGE_TABS = [
-  { id: '3d', label: '3D twin' },
-  { id: 'pattern', label: 'Pattern' },
-  { id: 'ride', label: 'Ride & stability' },
-  { id: 'analytics', label: 'Analytics' },
-  { id: 'stability', label: 'Stability' },
-  { id: 'securing', label: 'Securing' },
-  { id: 'docksheet', label: 'Dock sheet' },
-  { id: 'diagnostics', label: 'Exceptions' },
+const VIEWS = [
+  { id: '3d', label: '3D View' },
+  { id: '2d', label: '2D Blueprint' },
+  { id: 'sheet', label: 'Loading Sheet' },
 ]
 
-const RAIL_TABS = [
-  { id: 'backlog', label: 'Backlog' },
-  { id: 'cargo', label: 'Enter cargo' },
-  { id: 'vehicle', label: 'Vehicle' },
-]
+const STORE_KEY = PLANNER_STORE_KEY
 
-const STORE_KEY = 'jbm.loadiq.inputs.v1'
+const DEFAULT_ENTRIES = [
+  {
+    id: 'LOAD-TR-DEFAULT',
+    mode: 'trolley',
+    code: 'TR-1500',
+    name: 'BIW Subframe Trolley (TR-1500)',
+    lengthMm: 1500,
+    widthMm: 1000,
+    heightMm: 1200,
+    tareKg: 72,
+    cargoKg: 320,
+    qty: 6,
+    stackable: false,
+    maxStackTiers: 1,
+    topLoadCapacityKg: 0,
+    rotatableYaw: true,
+    packaging: 'Panel Trolley (TR-1800)',
+  },
+  {
+    id: 'LOAD-BIN-DEFAULT',
+    mode: 'bins',
+    code: 'KLT-4314',
+    name: 'Euro KLT Stacking Bin (600×400×280)',
+    lengthMm: 600,
+    widthMm: 400,
+    heightMm: 280,
+    tareKg: 2.8,
+    cargoKg: 18,
+    qty: 40,
+    stackable: true,
+    maxStackTiers: 6,
+    topLoadCapacityKg: 60,
+    rotatableYaw: true,
+    packaging: 'Euro KLT Stacking Bins (KLT-4314)',
+  },
+]
 
 function loadStored() {
   try {
@@ -46,49 +64,34 @@ function loadStored() {
   } catch { return null }
 }
 
-export default function LoadPlanner({ onNavigate }) {
+export default function LoadPlanner() {
   const stored = useMemo(loadStored, [])
 
-  const [vehicleId, setVehicleId] = useState(stored?.vehicleId || 'BHARATBENZ-32FT')
-  const [selectedOrderIds, setSelectedOrderIds] = useState(stored?.selectedOrderIds || [
-    'ORD-20261031-001', 'ORD-20261031-002', 'ORD-20261031-003', 'ORD-20261031-009', 'ORD-20261031-RET',
-  ])
-  const [customLines, setCustomLines] = useState(stored?.customLines || [])
+  const [vehicleId, setVehicleId] = useState(stored?.vehicleId || 'EICHER-PRO-3019')
+  const [customEntries, setCustomEntries] = useState(stored?.customEntries || DEFAULT_ENTRIES)
   const [vehicleOverrides, setVehicleOverrides] = useState(stored?.vehicleOverrides || {})
-  const [constraints, setConstraints] = useState(stored?.constraints || {
-    enforceLifo: true, allowStacking: true, allowRotation: true, allowVoidRecovery: true,
-  })
-  const [uncertaintyConfig, setUncertaintyConfig] = useState({})
-
-  const [stageTab, setStageTab] = useState('3d')
-  const [railTab, setRailTab] = useState('backlog')
-  const [railOpen, setRailOpen] = useState(true)
-  const [intelOpen, setIntelOpen] = useState(true)
+  const [tripCostInr, setTripCostInr] = useState(stored?.tripCostInr ?? 15000)
+  const [view, setView] = useState('3d')
+  const [editTruck, setEditTruck] = useState(false)
   const [selectedHuId, setSelectedHuId] = useState(null)
-  const [filterPriority, setFilterPriority] = useState('all')
-  const [search, setSearch] = useState('')
-  const [released, setReleased] = useState(false)
+  const [scannedIds, setScannedIds] = useState(() => new Set())
 
-  // persist the planner's own figures — typed dimensions must survive a reload
   useEffect(() => {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
-        vehicleId, selectedOrderIds, customLines, vehicleOverrides, constraints,
+        vehicleId, customEntries, vehicleOverrides, tripCostInr,
       }))
-    } catch { /* storage unavailable — not worth interrupting the planner */ }
-  }, [vehicleId, selectedOrderIds, customLines, vehicleOverrides, constraints])
+    } catch { /* ignore storage errors */ }
+  }, [vehicleId, customEntries, vehicleOverrides, tripCostInr])
 
-  // ---- resolvers that merge the catalogue with planner-entered data -------
-  const customParts = useMemo(() => customLines.map(l => l.part), [customLines])
+  const builtCustom = useMemo(() => customEntries.map(buildCustomUnit), [customEntries])
+
   const helpers = useMemo(() => ({
-    getPart: (id) => customParts.find(p => p.id === id) || getPart(id),
+    getPart: (id) => builtCustom.find(u => u.part.id === id)?.part || getPart(id),
     getCustomer,
-  }), [customParts])
+  }), [builtCustom])
 
-  const allOrders = useMemo(
-    () => [...pendingOrders, ...customLines.map(l => l.order)],
-    [customLines],
-  )
+  const orders = useMemo(() => builtCustom.map(u => u.order), [builtCustom])
 
   const vehicleType = useMemo(
     () => withVehicleOverrides(getVehicleType(vehicleId), vehicleOverrides),
@@ -96,413 +99,294 @@ export default function LoadPlanner({ onNavigate }) {
   )
   const vehicle = useMemo(() => resolveVehicle(vehicleType), [vehicleType])
 
-  const selectedOrders = useMemo(
-    () => allOrders.filter(o => selectedOrderIds.includes(o.id)),
-    [allOrders, selectedOrderIds],
-  )
-
-  const solveOptions = useMemo(
-    () => ({ ...constraints, uncertaintyConfig }),
-    [constraints, uncertaintyConfig],
-  )
+  const solveOpts = useMemo(() => ({
+    enforceLifo: false,
+    allowStacking: true,
+    allowRotation: true,
+    allowVoidRecovery: true,
+    uncertainty: false,
+  }), [])
 
   const plan = useMemo(
-    () => solveLoadPlan(vehicleType, selectedOrders, helpers, solveOptions),
-    [vehicleType, selectedOrders, helpers, solveOptions],
+    () => solveLoadPlan(vehicleType, orders, helpers, solveOpts),
+    [vehicleType, orders, helpers, solveOpts],
   )
 
-  const consolidation = useMemo(() => {
-    if (!plan || plan.empty || plan.kpi.unitsRejected > 0) return []
-    const candidates = allOrders.filter(
-      o => !selectedOrderIds.includes(o.id) && o.status !== 'qa-pending',
-    )
-    return recommendConsolidation(vehicleType, selectedOrders, candidates, helpers, constraints)
-  }, [plan, vehicleType, selectedOrders, selectedOrderIds, allOrders, helpers, constraints])
+  const toggleScan = (huId) => {
+    setScannedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(huId)) next.delete(huId)
+      else next.add(huId)
+      return next
+    })
+  }
+
+  const scanByCode = (code) => {
+    if (!plan || plan.empty) return false
+    const match = plan.placements.find(p => getUnitBarcode(p) === code || p.huId.toUpperCase() === code)
+    if (!match) return false
+    setScannedIds(prev => {
+      const next = new Set(prev)
+      next.add(match.huId)
+      return next
+    })
+    setSelectedHuId(match.huId)
+    return true
+  }
+
+  // How many trucks this cargo needs, the optimized way vs. the usual way, and what that saves.
+  const dispatch = useMemo(() => {
+    if (!plan || plan.empty) return null
+    const split = plan.kpi.unitsRejected > 0 ? planFleetSplit(vehicleType, orders, helpers, solveOpts) : null
+    const optTrucks = split ? split.tripsRequired : 1
+    // shortcut: usual-way truck count is scaled from how many units the manual pattern fits on one truck;
+    // run a full manual split if planners dispute the number.
+    const basePlaced = Math.max(1, plan.baseline?.kpi.unitsPlaced || plan.kpi.unitsPlaced)
+    const manualTrucks = Math.max(optTrucks, Math.ceil(plan.kpi.unitsOffered / basePlaced))
+    return {
+      optTrucks,
+      manualTrucks,
+      complete: split ? split.complete : true,
+      savedInr: (manualTrucks - optTrucks) * (Number(tripCostInr) || 0),
+    }
+  }, [plan, vehicleType, orders, helpers, solveOpts, tripCostInr])
 
   const ranking = useMemo(() => {
-    if (!selectedOrders.length) return []
-    return rankVehicles(vehicleTypes.map(v => withVehicleOverrides(v, vehicleOverrides)),
-      selectedOrders, helpers, { ...constraints, uncertainty: false })
-  }, [selectedOrders, helpers, constraints, vehicleOverrides])
+    if (!orders.length) return []
+    return rankVehicles(
+      vehicleTypes.map(v => withVehicleOverrides(v, vehicleOverrides)),
+      orders,
+      helpers,
+      solveOpts,
+    )
+  }, [orders, helpers, solveOpts, vehicleOverrides])
 
-  const fleetSplit = useMemo(() => {
-    if (!plan || plan.empty) return null
-    if (plan.bounds.minVehicles <= 1 && plan.kpi.unitsRejected === 0) return null
-    return planFleetSplit(vehicleType, selectedOrders, helpers, constraints)
-  }, [plan, vehicleType, selectedOrders, helpers, constraints])
+  const empty = !plan || plan.empty
+  const cubeUsedPct = empty ? 0 : plan.kpi.cubeOccupancyPct
+  const airTravelPct = empty ? 100 : Math.max(0, 100 - cubeUsedPct)
+  const deckVolM3 = vehicle?.deckVolumeM3 || 0
+  const goodsVolM3 = empty ? 0 : plan.capacity.goodsVolumeM3
+  const airVolM3 = Math.max(0, deckVolM3 - goodsVolM3)
+  const cargoTonnes = empty ? 0 : plan.distribution.cargoMassKg / 1000
+  const maxTonnes = (vehicleType?.payloadKg || 0) / 1000
 
-  const recommendations = useMemo(
-    () => buildRecommendations(plan, { consolidation, ranking }),
-    [plan, consolidation, ranking],
-  )
+  const axleOk = empty ? true : plan.distribution.axles.every(a => a.compliant) && plan.distribution.gvwOverloadKg <= 0
+  const rejectedCount = empty ? 0 : plan.kpi.unitsRejected
+  const isFitAndLegal = !empty && axleOk && rejectedCount === 0
 
-  const filteredOrders = useMemo(() => allOrders.filter(o => {
-    if (filterPriority !== 'all' && o.priority !== filterPriority) return false
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      const part = helpers.getPart(o.partId)
-      const cust = getCustomer(o.customerId)
-      if (![o.id, o.poNumber, part?.name, part?.partNo, cust?.code]
-        .some(v => v?.toLowerCase().includes(q))) return false
+  const statusText = empty
+    ? 'Add cargo'
+    : rejectedCount > 0
+      ? `${rejectedCount} didn't fit`
+      : !axleOk
+        ? 'Predicted axle / GVW overload'
+        : 'Fits · axles OK (predicted)'
+
+  const statusTone = empty ? '' : isFitAndLegal ? 'ok' : 'bad'
+
+  const bestTruckTip = useMemo(() => {
+    if (empty || !ranking.length) return null
+    const compliantFits = ranking
+      .filter(r => r.feasible)
+      .sort((a, b) => b.cubeOccupancyPct - a.cubeOccupancyPct)
+    const best = compliantFits[0]
+    if (!best || best.vehicleId === vehicleId) return null
+    const bestAir = Math.max(0, 100 - best.cubeOccupancyPct)
+    if (!isFitAndLegal) {
+      return {
+        vehicleId: best.vehicleId,
+        text: `Switch to ${best.name} so all units fit legally (${best.cubeOccupancyPct.toFixed(0)}% volume used)`,
+      }
     }
-    return true
-  }), [allOrders, filterPriority, search, helpers])
-
-  const toggleOrder = (id) => {
-    const order = allOrders.find(o => o.id === id)
-    if (order?.status === 'qa-pending') return
-    setReleased(false)
-    setSelectedOrderIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
-  }
-
-  const criticals = plan?.violations?.filter(v => v.severity === 'critical') || []
-  const releasable = plan && !plan.empty && criticals.length === 0
-
-  const addAllConsolidation = () => {
-    setSelectedOrderIds(prev => [...new Set([...prev, ...consolidation.map(c => c.orderId)])])
-    setReleased(false)
-  }
+    if (best.cubeOccupancyPct - cubeUsedPct >= 5) {
+      return {
+        vehicleId: best.vehicleId,
+        text: `Switch to ${best.name} to cut empty air from ${airTravelPct.toFixed(0)}% to ${bestAir.toFixed(0)}%`,
+      }
+    }
+    return null
+  }, [empty, ranking, vehicleId, isFitAndLegal, cubeUsedPct, airTravelPct])
 
   return (
-    <div className="lp-shell">
-      {/* ============ row 1: command strip ============ */}
-      <header className="ls-bar">
-        <div className="ls-bar-left">
-          <span className="brand-pill">PLANT 2 · MANESAR</span>
-          <h2>Volumetric Load Planning</h2>
+    <div className="opt-shell opt-shell-3col">
+      {/* ======== LEFT: INPUTS ======== */}
+      <aside className="opt-left">
+        <div className="opt-col-tag input">1 · INPUT — Truck &amp; Cargo</div>
+        <div className="ste-box">
+          <div><strong>Does:</strong> Collects the truck size and cargo list.</div>
+          <div><strong>How:</strong> Pick a truck class, then add trolleys, bins, or loose parts.</div>
+          <div><strong>Solves:</strong> Gives exact sizes and weights before loading.</div>
+        </div>
+        <section className="opt-step">
+          <div className="opt-step-head">
+            <strong>1. Truck Class</strong>
+            <button
+              type="button"
+              className="lb-link-btn"
+              onClick={() => setEditTruck(s => !s)}
+            >
+              {editTruck ? 'Done' : 'Edit size'}
+            </button>
+          </div>
           <select
-            className="ls-vehicle"
+            className="lb-select"
             value={vehicleId}
-            onChange={e => { setVehicleId(e.target.value); setReleased(false) }}
+            onChange={e => setVehicleId(e.target.value)}
           >
             {vehicleTypes.map(v => (
               <option key={v.id} value={v.id}>
-                {v.icon} {v.name} · {(v.maxWeight / 1000).toFixed(1)} t{v.id === 'TATA-ULTRA-24' ? ' ⭐ [3D Twin]' : ''}
+                {v.name} ({(v.maxWeight / 1000).toFixed(1)}t · {v.volumeCuM}m³)
               </option>
             ))}
           </select>
-          {vehicle?.isCustomised && <span className="badge badge-warning">custom spec</span>}
-        </div>
-
-        <div className="ls-bar-constraints">
-          {[
-            ['allowStacking', 'Stack'],
-            ['allowRotation', 'Turn 90°'],
-            ['allowVoidRecovery', 'Airspace'],
-            ['enforceLifo', 'Drop order'],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              className={`ls-chip ${constraints[key] ? 'on' : ''}`}
-              onClick={() => {
-                setReleased(false)
-                setConstraints(c => ({ ...c, [key]: !c[key] }))
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="ls-bar-right">
-          {plan && !plan.empty && (
-            <span className="ls-cost">
-              {inr(plan.economics.tripCostInr)} · {inr(plan.marginal.costPerM3Inr)}/m³
-            </span>
+          {vehicle && (
+            <div className="opt-truck-meta">
+              {(vehicle.deck.lengthMm / 1000).toFixed(2)}m × {(vehicle.deck.widthMm / 1000).toFixed(2)}m × {(vehicle.deck.heightMm / 1000).toFixed(2)}m
+              {' · '}Max {maxTonnes.toFixed(1)} t
+            </div>
           )}
-          {released ? (
-            <span className="ls-released">✓ Released to dock</span>
-          ) : (
-            <button
-              className={`ls-release ${releasable ? '' : 'blocked'}`}
-              disabled={!releasable}
-              onClick={() => {
-                setReleased(true)
-                setTimeout(() => onNavigate && onNavigate('dispatchQueue'), 1600)
-              }}
-            >
-              {releasable ? 'Release to dock' : `${criticals.length} blocker${criticals.length === 1 ? '' : 's'}`}
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* ============ row 2: metric strip ============ */}
-      {plan && !plan.empty ? (
-        <div className="ls-metrics">
-          <Metric
-            label="Seated"
-            value={`${plan.kpi.unitsPlaced}/${plan.kpi.unitsOffered}`}
-            sub={plan.kpi.unitsRejected > 0 ? `${plan.kpi.unitsRejected} left behind` : 'all units'}
-            tone={plan.kpi.unitsRejected > 0 ? 'bad' : 'ok'}
-          />
-          <Metric label="Payload" value={`${plan.kpi.payloadUtilPct.toFixed(0)}%`} sub={kg(plan.distribution.cargoMassKg)} bar={plan.kpi.payloadUtilPct} />
-          <Metric label="Deck floor" value={`${plan.kpi.floorUtilPct.toFixed(0)}%`} sub={`${plan.capacity.floorFreeM2.toFixed(1)} m² free`} bar={plan.kpi.floorUtilPct} />
-          <Metric label="Cube" value={`${plan.kpi.cubeOccupancyPct.toFixed(0)}%`} sub={`${plan.capacity.goodsVolumeM3.toFixed(1)} m³ goods`} bar={plan.kpi.cubeOccupancyPct} />
-          <Metric
-            label="vs bound"
-            value={plan.bounds.areaEfficiencyPct !== null ? `${plan.bounds.areaEfficiencyPct.toFixed(0)}%` : '—'}
-            sub={plan.bounds.minVehicles > 1 ? `needs ${plan.bounds.minVehicles} trips` : `${plan.bounds.bindingResource} binds`}
-            tone={plan.bounds.minVehicles > 1 ? 'bad' : ''}
-          />
-          {plan.distribution.axles.map(a => (
-            <Metric
-              key={a.id}
-              label={a.id === 'steer' ? 'Steer axle' : a.id === 'drive' ? 'Drive axle' : 'Trailer axle'}
-              value={`${a.utilPct.toFixed(0)}%`}
-              sub={`${a.loadKg.toLocaleString('en-IN')} / ${a.limitKg.toLocaleString('en-IN')} kg`}
-              bar={a.utilPct}
-              tone={!a.compliant ? 'bad' : a.utilPct > 90 ? 'warn' : 'ok'}
-            />
-          ))}
-          <Metric
-            label="CoG"
-            value={`${plan.distribution.cogFractionPct.toFixed(1)}%`}
-            sub={`lat ${plan.distribution.cogLateralMm} mm · SRT ${plan.distribution.rolloverThresholdG} g`}
-            tone={plan.distribution.cogInWindow && plan.distribution.lateralBalanced ? 'ok' : 'warn'}
-          />
-          {plan.uncertainty && (
-            <Metric
-              label="p99 risk"
-              value={plan.uncertainty.anyBreachProb === 0 ? '0%' : `${(plan.uncertainty.anyBreachProb * 100).toFixed(1)}%`}
-              sub={`worst ${plan.uncertainty.worstAxle.utilP99Pct.toFixed(0)}% at p99`}
-              tone={plan.uncertainty.verdict.level === 'ok' ? 'ok' : plan.uncertainty.verdict.level === 'bad' ? 'bad' : 'warn'}
-            />
-          )}
-        </div>
-      ) : (
-        <div className="ls-metrics ls-metrics-empty">
-          Select or enter consignment lines to solve a load plan.
-        </div>
-      )}
-
-      {/* ============ row 3: three panes ============ */}
-      <div className={`ls-body ${railOpen ? '' : 'rail-closed'} ${intelOpen ? '' : 'intel-closed'}`}>
-        {/* ---- left rail ---- */}
-        <aside className="ls-rail">
-          <div className="ls-rail-tabs">
-            {RAIL_TABS.map(t => (
-              <button
-                key={t.id}
-                className={`ls-rail-tab ${railTab === t.id ? 'active' : ''}`}
-                onClick={() => setRailTab(t.id)}
-              >
-                {t.label}
-                {t.id === 'cargo' && customLines.length > 0 && (
-                  <span className="ls-tab-count">{customLines.length}</span>
-                )}
-              </button>
-            ))}
-            <button className="ls-collapse" onClick={() => setRailOpen(false)} title="Collapse">‹</button>
-          </div>
-
-          <div className="ls-rail-body">
-            {railTab === 'backlog' && (
-              <>
-                <div className="ls-rail-filters">
-                  <input
-                    className="search-input-compact"
-                    placeholder="Part, PO, consignee…"
-                    value={search}
-                    onChange={e => setSearch(e.target.value)}
-                  />
-                  <div className="chip-group">
-                    {['all', 'critical', 'high', 'internal'].map(p => (
-                      <button
-                        key={p}
-                        className={`filter-chip-compact ${filterPriority === p ? 'active' : ''}`}
-                        onClick={() => setFilterPriority(p)}
-                      >
-                        {p === 'all' ? 'All' : p.slice(0, 4).toUpperCase()}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {consolidation.length > 0 && (
-                  <button className="ls-suggest" onClick={addAllConsolidation}>
-                    <strong>+{consolidation.length} more line{consolidation.length > 1 ? 's' : ''} fit</strong>
-                    <span>
-                      {consolidation.map(c => c.orderId.split('-').pop()).join(', ')} —
-                      {' '}re-solved and still compliant
-                    </span>
-                  </button>
-                )}
-
-                <div className="ls-orders">
-                  {filteredOrders.map(order => {
-                    const cust = getCustomer(order.customerId)
-                    const part = helpers.getPart(order.partId)
-                    const chosen = selectedOrderIds.includes(order.id)
-                    const blocked = order.status === 'qa-pending'
-                    const left = plan?.rejected?.filter(r => r.orderId === order.id).length || 0
-                    return (
-                      <div
-                        key={order.id}
-                        className={`ls-order ${chosen ? 'sel' : ''} ${blocked ? 'blocked' : ''}`}
-                        onClick={() => toggleOrder(order.id)}
-                      >
-                        <input type="checkbox" checked={chosen} disabled={blocked} onChange={() => {}} />
-                        <div className="ls-order-body">
-                          <div className="ls-order-top">
-                            <span className="order-id-badge">{order.id.split('-').pop()}</span>
-                            <span className="oem-customer-tag">{cust?.code}</span>
-                            <span className={`priority-tag ${getPriorityColor(order.priority)}`}>
-                              {order.priority.slice(0, 4)}
-                            </span>
-                            {order.__custom && <span className="status-pill violet">ENTERED</span>}
-                            {blocked && <span className="status-pill amber">QA</span>}
-                            {chosen && left > 0 && <span className="status-pill red">{left} LEFT</span>}
-                          </div>
-                          <div className="ls-order-name">{part?.partNo} · {part?.name}</div>
-                          <div className="ls-order-meta">
-                            <span>{order.bins}×</span>
-                            <span>{part?.containerDimensions.lengthMm}×{part?.containerDimensions.widthMm}×{part?.containerDimensions.heightMm}</span>
-                            <span>{(order.weight / 1000).toFixed(2)} t</span>
-                            <span>{order.volume.toFixed(2)} m³</span>
-                            <span>{order.dueTime}</span>
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </>
-            )}
-
-            {railTab === 'cargo' && (
-              <CargoInputPanel
-                customLines={customLines}
-                onChange={(lines) => {
-                  setCustomLines(lines)
-                  // newly added lines are selected straight away
-                  setSelectedOrderIds(prev => [
-                    ...new Set([...prev, ...lines.map(l => l.id)]),
-                  ])
-                  setReleased(false)
-                }}
-                customers={customers}
-                vehicle={vehicle}
-              />
-            )}
-
-            {railTab === 'vehicle' && (
+          {editTruck && (
+            <div className="opt-truck-edit">
               <VehicleInputPanel
                 vehicleType={vehicleType}
                 vehicle={vehicle}
                 overrides={vehicleOverrides}
-                onChange={(o) => { setVehicleOverrides(o); setReleased(false) }}
+                onChange={setVehicleOverrides}
                 onReset={() => {
                   const next = { ...vehicleOverrides }
                   delete next[vehicleId]
                   setVehicleOverrides(next)
                 }}
               />
-            )}
-          </div>
-
-          <div className="ls-rail-foot">
-            <span>{fleet.filter(f => f.typeId === vehicleId && f.status === 'available').length} assets ready</span>
-            {plan && !plan.empty && (
-              <span>{plan.totals.units} units · {(plan.totals.goodsKg / 1000).toFixed(2)} t offered</span>
-            )}
-          </div>
-        </aside>
-
-        {!railOpen && (
-          <button className="ls-reopen left" onClick={() => setRailOpen(true)}>›</button>
-        )}
-
-        {/* ---- centre stage ---- */}
-        <main className="ls-stage">
-          <div className="ls-stage-tabs">
-            {STAGE_TABS.map(t => {
-              const n = t.id === 'diagnostics' ? plan?.violations?.length : null
-              return (
-                <button
-                  key={t.id}
-                  className={`ls-stage-tab ${stageTab === t.id ? 'active' : ''}`}
-                  onClick={() => setStageTab(t.id)}
-                >
-                  {t.label}
-                  {n > 0 && (
-                    <span className={`ls-tab-count ${criticals.length ? 'danger' : 'warn'}`}>{n}</span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-
-          <div className={`ls-stage-body ${stageTab === '3d' || stageTab === 'ride' ? 'flush' : ''}`}>
-            {stageTab === '3d' && (
-              <LoadViewport3D plan={plan} selectedHuId={selectedHuId} onSelectUnit={setSelectedHuId} />
-            )}
-            {stageTab === 'ride' && (
-              <RideSimulator plan={plan} />
-            )}
-            {stageTab === 'pattern' && (
-              <LoadPatternBlueprint plan={plan} selectedHuId={selectedHuId} onSelectUnit={setSelectedHuId} />
-            )}
-            {plan && !plan.empty && stageTab === 'analytics' && (
-              <AnalyticsPanel
-                plan={plan}
-                onConfigChange={(cfg) => setUncertaintyConfig(c => ({ ...c, ...cfg }))}
-              />
-            )}
-            {plan && !plan.empty && stageTab === 'stability' && <StabilityPanel plan={plan} />}
-            {plan && !plan.empty && stageTab === 'securing' && (
-              <SecuringPanel plan={plan} selectedHuId={selectedHuId} onSelectUnit={setSelectedHuId} />
-            )}
-            {plan && !plan.empty && stageTab === 'docksheet' && (
-              <DockSheet plan={plan} selectedHuId={selectedHuId} onSelectUnit={setSelectedHuId} />
-            )}
-            {plan && !plan.empty && stageTab === 'diagnostics' && (
-              <DiagnosticsPanel plan={plan} ranking={ranking} onPickVehicle={setVehicleId} />
-            )}
-            {plan?.empty && stageTab !== '3d' && stageTab !== 'pattern' && (
-              <div className="lp-empty">Select or enter consignment lines to solve a load plan.</div>
-            )}
-          </div>
-        </main>
-
-        {/* ---- intelligence rail ---- */}
-        {intelOpen ? (
-          <aside className="ls-intel">
-            <div className="ls-intel-head">
-              <span>Analysis</span>
-              <button className="ls-collapse" onClick={() => setIntelOpen(false)} title="Collapse">›</button>
             </div>
-            <div className="ls-intel-body">
-              <IntelligenceRail
-                plan={plan}
-                recommendations={recommendations}
-                fleetSplit={fleetSplit}
-                ranking={ranking}
-                onAddOrder={addAllConsolidation}
-                onOpenTab={setStageTab}
-                onPickVehicle={setVehicleId}
-              />
-            </div>
-          </aside>
-        ) : (
-          <button className="ls-reopen right" onClick={() => setIntelOpen(true)}>‹</button>
-        )}
-      </div>
-    </div>
-  )
-}
+          )}
+        </section>
 
-function Metric({ label, value, sub, bar, tone = '' }) {
-  return (
-    <div className={`ls-metric ${tone}`}>
-      <span className="ls-metric-label">{label}</span>
-      <strong className="ls-metric-value">{value}</strong>
-      {bar !== undefined && (
-        <div className="ls-metric-track">
-          <div className="ls-metric-fill" style={{ width: `${Math.min(bar, 100)}%` }} />
+        <section className="opt-step">
+          <div className="opt-step-head">
+            <strong>2. Add Cargo</strong>
+          </div>
+          <SapImportPanel customEntries={customEntries} onChangeCustomEntries={setCustomEntries} />
+          <LoadBuilderPanel
+            customEntries={customEntries}
+            onChangeCustomEntries={setCustomEntries}
+            plan={plan}
+            onClearAll={() => setCustomEntries([])}
+          />
+        </section>
+
+        <section className="opt-step">
+          <div className="opt-step-head">
+            <strong>3. Cost per truck trip</strong>
+          </div>
+          <label className="opt-cost">
+            <span>₹</span>
+            <input type="number" min="0" step="500" value={tripCostInr} aria-label="Cost per truck trip in rupees"
+              onChange={e => setTripCostInr(e.target.value === '' ? '' : Number(e.target.value))} />
+          </label>
+          <small className="opt-cost-hint">What the transporter charges for one trip on this lane.</small>
+        </section>
+      </aside>
+
+      {/* ======== CENTER: LIVE VIEW ======== */}
+      <section className="opt-center">
+        <div className="opt-summary-bar">
+          <div className="opt-kpis">
+            <div className="opt-col-tag algo">2 · ALGORITHM</div>
+            <div className="opt-kpi">
+              <span className="opt-kpi-label">Volume Used</span>
+              <div className="opt-kpi-val">
+                <strong>{cubeUsedPct.toFixed(0)}%</strong>
+                <small>{goodsVolM3.toFixed(1)} / {deckVolM3.toFixed(1)} m³</small>
+              </div>
+              <div className="opt-bar"><div style={{ width: `${Math.min(cubeUsedPct, 100)}%` }} /></div>
+            </div>
+
+            <div className={`opt-kpi ${airTravelPct <= 25 ? 'ok' : airTravelPct <= 45 ? 'warn' : 'bad'}`}>
+              <span className="opt-kpi-label">Air Travel (Empty)</span>
+              <div className="opt-kpi-val">
+                <strong>{airTravelPct.toFixed(0)}%</strong>
+                <small>{airVolM3.toFixed(1)} m³ empty</small>
+              </div>
+            </div>
+
+            <div className="opt-kpi">
+              <span className="opt-kpi-label">Weight</span>
+              <div className="opt-kpi-val">
+                <strong>{cargoTonnes.toFixed(1)} t</strong>
+                <small>of {maxTonnes.toFixed(1)} t max</small>
+              </div>
+            </div>
+
+            <div className={`opt-status-pill ${statusTone}`}>
+              {statusText}
+            </div>
+          </div>
+
+          <div className="opt-view-tabs">
+            {VIEWS.map(v => (
+              <button
+                key={v.id}
+                type="button"
+                className={`opt-view-btn ${view === v.id ? 'active' : ''}`}
+                onClick={() => setView(v.id)}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
         </div>
-      )}
-      <span className="ls-metric-sub">{sub}</span>
+
+        <div className="ste-box ste-box-inline">
+          <span><strong>Does:</strong> Finds the best 3D slot for each item.</span>
+          <span><strong>How:</strong> Stacks safe items, turns boxes 90°, and balances axle weight.</span>
+          <span><strong>Solves:</strong> Cuts empty air travel and stops unsafe truck tilt.</span>
+        </div>
+
+        <div className={`opt-stage ${view === '3d' ? 'flush' : ''}`}>
+          {view === '3d' && (
+            <LoadViewport3D
+              plan={plan}
+              selectedHuId={selectedHuId}
+              onSelectUnit={setSelectedHuId}
+              simple={true}
+              scannedIds={scannedIds}
+              onToggleScan={toggleScan}
+            />
+          )}
+          {view === '2d' && (
+            <LoadPatternBlueprint
+              plan={plan}
+              selectedHuId={selectedHuId}
+              onSelectUnit={setSelectedHuId}
+            />
+          )}
+          {view === 'sheet' && (
+            !empty
+              ? (
+                <DockSheet
+                  plan={plan}
+                  selectedHuId={selectedHuId}
+                  onSelectUnit={setSelectedHuId}
+                  scannedIds={scannedIds}
+                  onToggleScan={toggleScan}
+                  onScanCode={scanByCode}
+                />
+              )
+              : <div className="lp-empty">Add cargo to generate a loading sheet.</div>
+          )}
+        </div>
+      </section>
+
+      {/* ======== RIGHT: OPTIMIZATION & BEFORE/AFTER ROI ======== */}
+      <aside className="opt-roi-col">
+        <OptimizationReturnPanel
+          plan={plan}
+          dispatch={dispatch}
+          bestTruckTip={bestTruckTip}
+          onPickVehicle={setVehicleId}
+        />
+      </aside>
     </div>
   )
 }

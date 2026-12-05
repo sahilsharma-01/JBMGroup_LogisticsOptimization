@@ -4,6 +4,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { buildIndianTruck } from './three/truckBuilder'
 import { loadRealisticTruckModel, buildRealisticTruckInstance, isRealisticTruckSupported } from './three/realisticTruckLoader'
+import { computeTruckTilt } from '../data/unitMasters'
+import { getUnitBarcode, getBarcodeTexture } from '../data/barcode'
 
 // ============================================================================
 // LOAD VIEWPORT — interactive 3D digital twin of a solved load plan
@@ -100,24 +102,37 @@ function useCallbackRef(fn) {
   return useRef((...args) => ref.current(...args)).current
 }
 
-export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
+export default function LoadViewport3D({
+  plan,
+  selectedHuId,
+  onSelectUnit,
+  simple = false,
+  scannedIds,
+  onToggleScan,
+}) {
   const mountRef = useRef(null)
   const refs = useRef({})
 
-  const [colourMode, setColourMode] = useState('consignee')
+  const [colourMode, setColourMode] = useState(simple ? 'packaging' : 'consignee')
   const [cameraPreset, setCameraPreset] = useState('iso')
   const [tierFilter, setTierFilter] = useState(0) // 0 = all tiers
   const [showVoids, setShowVoids] = useState(false)
-  const [showAxles, setShowAxles] = useState(true)
-  const [showCog, setShowCog] = useState(true)
-  const [showBays, setShowBays] = useState(true)
+  const [showAxles, setShowAxles] = useState(!simple)
+  const [showCog, setShowCog] = useState(!simple)
+  const [showBays, setShowBays] = useState(!simple)
   const [explode, setExplode] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [hovered, setHovered] = useState(null)
-  const [truckModelType, setTruckModelType] = useState('realistic') // 'realistic' | 'cad'
+  const [truckModelType, setTruckModelType] = useState(simple ? 'cad' : 'realistic') // 'realistic' | 'cad'
   const [truckWallOpacity, setTruckWallOpacity] = useState(0.22)
   const [modelLoading, setModelLoading] = useState(false)
   const [loadProgress, setLoadProgress] = useState(0)
+  const [loadMode, setLoadMode] = useState('optimal') // 'optimal' | 'unoptimal'
+
+  const useUnoptimal = simple && loadMode === 'unoptimal' && Boolean(plan?.baseline)
+  const activePlacements = useUnoptimal ? plan.baseline.placements : (plan?.placements || [])
+  const activeDist = useUnoptimal ? plan.baseline.distribution : plan?.distribution
+  const tilt = useMemo(() => computeTruckTilt(activeDist), [activeDist])
 
   const sequence = plan?.loadSequence || []
   const [step, setStep] = useState(sequence.length)
@@ -317,11 +332,12 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
     } else {
       setModelLoading(false)
       const truck = buildIndianTruck(plan.vehicle, {
-        sideOpacity: 0.14,
-        showTarp: false,
+        sideOpacity: truckWallOpacity,
+        showTarp: true,
         regNo: 'HR 26 EE 4521',
         operator: 'JBM LOGISTICS',
       })
+      refs.current.truckSprung = truck.sprung
       g.add(truck.root)
     }
 
@@ -372,10 +388,10 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
     picks.clear()
     if (!plan || plan.empty) return
 
-    const visible = new Set(sequence.slice(0, step).map(p => p.huId))
+    const visible = simple ? null : new Set(sequence.slice(0, step).map(p => p.huId))
 
-    plan.placements.forEach(p => {
-      if (!visible.has(p.huId)) return
+    activePlacements.forEach(p => {
+      if (visible && !visible.has(p.huId)) return
       if (tierFilter > 0 && p.tier !== tierFilter) return
 
       const sx = p.l / 1000
@@ -383,12 +399,22 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
       const sz = p.w / 1000
       const isSelected = selectedHuId === p.huId
       const isFlagged = flagged.has(p.huId)
+      const isScanned = Boolean(scannedIds?.has(p.huId))
+      const barcode = getUnitBarcode(p)
 
-      const box = new THREE.BoxGeometry(sx * 0.985, sy * 0.985, sz * 0.985)
+      // Identify load unit kind: 'trolley' | 'bins' | 'loose'
+      const kind = p.color === '#2563eb' || p.packagingCode?.startsWith('TR')
+        ? 'trolley'
+        : p.color === '#d97706' || p.partNo === 'LOOSE'
+          ? 'loose'
+          : 'bins'
+
+      const bodyH = kind === 'trolley' ? Math.max(0.08, sy - 0.09) : sy * 0.985
+      const box = new THREE.BoxGeometry(sx * 0.975, bodyH, sz * 0.975)
       const mat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(colourFor(p)),
-        metalness: p.packagingCode?.startsWith('ST') ? 0.55 : 0.15,
-        roughness: p.packagingCode?.startsWith('ST') ? 0.45 : 0.65,
+        metalness: kind === 'trolley' ? 0.35 : 0.1,
+        roughness: kind === 'loose' ? 0.85 : 0.5,
         transparent: colourMode === 'risk' && !isFlagged && !p.tight && !p.isReturnAsset,
         opacity: colourMode === 'risk' && !isFlagged && !p.tight && !p.isReturnAsset ? 0.28 : 1,
         emissive: new THREE.Color(isSelected ? 0x1d4ed8 : isFlagged ? 0x7f1d1d : 0x000000),
@@ -398,6 +424,7 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
       const mesh = new THREE.Mesh(box, mat)
       mesh.castShadow = true
       mesh.receiveShadow = true
+      if (kind === 'trolley') mesh.position.y = 0.045
 
       const unit = new THREE.Group()
       unit.add(mesh)
@@ -405,15 +432,68 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(box),
         new THREE.LineBasicMaterial({
-          color: isSelected ? 0x0f172a : 0xffffff,
+          color: isScanned ? 0x16a34a : isSelected ? 0x0f172a : 0xffffff,
           transparent: true,
-          opacity: isSelected ? 0.95 : 0.5,
+          opacity: isScanned || isSelected ? 0.98 : 0.55,
         }),
       )
+      if (kind === 'trolley') edges.position.y = 0.045
       unit.add(edges)
 
-      // a floor-only / zero-top-load unit gets a visible "do not stack" cap
-      if (p.topLoadCapacityKg === 0) {
+      // Barcode sticker on outer kerb side (+z) and rear door face (+x)
+      const stickerTex = getBarcodeTexture(barcode, isScanned)
+      const stickerMat = new THREE.MeshBasicMaterial({ map: stickerTex })
+      const labelW = Math.min(sx * 0.55, 0.42)
+      const labelH = labelW * 0.44
+      if (sy > labelH + 0.06) {
+        const sideLabel = new THREE.Mesh(new THREE.PlaneGeometry(labelW, labelH), stickerMat)
+        sideLabel.position.set(0, kind === 'trolley' ? 0.045 : 0, (sz * 0.975) / 2 + 0.004)
+        unit.add(sideLabel)
+      }
+      const rearLabelW = Math.min(sz * 0.55, 0.38)
+      const rearLabelH = rearLabelW * 0.44
+      if (sy > rearLabelH + 0.06) {
+        const rearLabel = new THREE.Mesh(new THREE.PlaneGeometry(rearLabelW, rearLabelH), stickerMat)
+        rearLabel.rotation.y = Math.PI / 2
+        rearLabel.position.set((sx * 0.975) / 2 + 0.004, kind === 'trolley' ? 0.045 : 0, 0)
+        unit.add(rearLabel)
+      }
+
+      // TROLLEY: 4 visible castor wheels at the bottom corners + steel base deck
+      if (kind === 'trolley') {
+        const wheelGeo = new THREE.CylinderGeometry(0.042, 0.042, 0.032, 12)
+        wheelGeo.rotateX(Math.PI / 2)
+        const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 })
+        const wx = Math.max(0.06, sx * 0.4)
+        const wz = Math.max(0.06, sz * 0.4)
+        ;[[-wx, -wz], [wx, -wz], [-wx, wz], [wx, wz]].forEach(([x, z]) => {
+          const w = new THREE.Mesh(wheelGeo, wheelMat)
+          w.position.set(x, -sy / 2 + 0.042, z)
+          unit.add(w)
+        })
+      }
+
+      // BINS: dark molded top rim so stacked bins read clearly as individual crates
+      if (kind === 'bins') {
+        const rim = new THREE.Mesh(
+          new THREE.BoxGeometry(sx * 0.99, 0.028, sz * 0.99),
+          new THREE.MeshStandardMaterial({ color: 0x115e59, roughness: 0.55 }),
+        )
+        rim.position.y = sy / 2 - 0.014
+        unit.add(rim)
+      }
+
+      // LOOSE: cross-strapping / packing tape band so loose cargo stands out
+      if (kind === 'loose') {
+        const strap = new THREE.Mesh(
+          new THREE.BoxGeometry(sx * 0.985, sy * 0.995, Math.min(0.06, sz * 0.14)),
+          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 }),
+        )
+        unit.add(strap)
+      }
+
+      // Subtle "do not stack" indicator on non-stackable units (thin corner stripe, not a big yellow slab)
+      if (p.topLoadCapacityKg === 0 && !simple) {
         const cap = new THREE.Mesh(
           new THREE.PlaneGeometry(sx * 0.9, sz * 0.9),
           new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
@@ -436,26 +516,44 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
       g.add(unit)
       picks.set(mesh.id, p)
     })
-  }, [plan, step, tierFilter, colourMode, selectedHuId, explode, maxPressure, L, W])
+  }, [plan, activePlacements, scannedIds, step, tierFilter, colourMode, selectedHuId, explode, maxPressure, L, W, simple])
+
+  // --- apply suspension pitch & roll tilt to sprung body + cargo ----------
+  useEffect(() => {
+    const { truckSprung, groups } = refs.current
+    const pitchRad = THREE.MathUtils.degToRad(tilt.pitchDeg * 1.8)
+    const rollRad = THREE.MathUtils.degToRad(tilt.rollDeg * 1.8)
+    if (truckSprung) {
+      truckSprung.rotation.z = pitchRad
+      truckSprung.rotation.x = rollRad
+    }
+    if (groups?.cargo) {
+      groups.cargo.rotation.z = pitchRad
+      groups.cargo.rotation.x = rollRad
+    }
+  }, [tilt, plan?.vehicle?.id, truckWallOpacity])
 
   // --- overlays: CoG, axle lines, target window ---------------------------
   useEffect(() => {
     const { groups } = refs.current
-    if (!groups || !plan || plan.empty) return
+    if (!groups || !plan || plan.empty || !activeDist) return
     const g = groups.overlay
     disposeGroup(g)
 
-    const d = plan.distribution
+    const d = activeDist
 
-    if (showAxles) {
-      plan.vehicle.axleGroups.forEach(ax => {
+    if (showAxles || simple) {
+      plan.vehicle.axleGroups.forEach((ax, idx) => {
         const axle = d.axles.find(a => a.id === ax.id)
+        const optAxle = plan.distribution?.axles?.find(a => a.id === ax.id)
         const over = axle && !axle.compliant
+        const skewed = useUnoptimal && axle && optAxle && (axle.utilPct - optAxle.utilPct > 4 || tilt.isTilted)
         const x = ax.xMm / 1000 - L / 2
-        const colour = over ? 0xdc2626 : axle && axle.utilPct > 90 ? 0xd97706 : 0x16a34a
+        const colour = (over || skewed) ? 0xdc2626 : axle && axle.utilPct > 85 ? 0xd97706 : 0x16a34a
+        const barH = (over || skewed) ? 0.045 : 0.025
 
         const bar = new THREE.Mesh(
-          new THREE.BoxGeometry(0.05, 0.02, W + 1.3),
+          new THREE.BoxGeometry(0.08, barH, W + 1.3),
           new THREE.MeshBasicMaterial({ color: colour }),
         )
         bar.position.set(x, -plan.vehicle.geometry.deckHeightMm / 1000 + 0.03, 0)
@@ -509,7 +607,7 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
       g.add(plumb)
 
     }
-  }, [plan, showAxles, showCog, L, W])
+  }, [plan, activeDist, showAxles, showCog, simple, useUnoptimal, tilt.isTilted, L, W])
 
   // --- residual free space ------------------------------------------------
   useEffect(() => {
@@ -655,7 +753,58 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
         onClick={(e) => pick(e, true)}
       />
 
-      {/* ---- toolbar: one dense row, top left ---- */}
+      {/* ---- toolbar ---- */}
+      {simple ? (
+        <div className="lv-bar lv-bar-simple">
+          <div className="lv-seg">
+            <button
+              className={`lv-btn ${loadMode === 'optimal' ? 'active' : ''}`}
+              onClick={() => setLoadMode('optimal')}
+              title="AI-optimized balanced load"
+            >
+              Optimal (AI)
+            </button>
+            <button
+              className={`lv-btn ${loadMode === 'unoptimal' ? 'active danger' : ''}`}
+              onClick={() => setLoadMode('unoptimal')}
+              disabled={!plan?.baseline}
+              title="Compare unoptimal manual loading & truck tilt"
+            >
+              Unoptimal (Manual)
+            </button>
+          </div>
+          <div className="lv-seg">
+            {[['iso', '3D'], ['side', 'Side'], ['top', 'Top'], ['rear', 'Rear']].map(([v, label]) => (
+              <button
+                key={v}
+                className={`lv-btn ${cameraPreset === v ? 'active' : ''}`}
+                onClick={() => setCameraPreset(v)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            className={`lv-btn ${truckWallOpacity >= 0.9 ? 'active' : ''}`}
+            onClick={() => setTruckWallOpacity(o => (o >= 0.9 ? 0.25 : 1))}
+            title="Toggle between cutaway view and solid painted truck body"
+          >
+            {truckWallOpacity >= 0.9 ? 'Cutaway' : 'Solid Body'}
+          </button>
+          <button
+            className={`lv-btn ${showVoids ? 'active' : ''}`}
+            onClick={() => setShowVoids(v => !v)}
+            title="Highlight unused empty airspace inside the truck"
+          >
+            {showVoids ? 'Hide Empty Air' : 'Show Empty Air'}
+          </button>
+          <div className="lv-simple-legend">
+            <span><i style={{ background: '#2563eb' }} />Trolley</span>
+            <span><i style={{ background: '#0d9488' }} />Bins</span>
+            <span><i style={{ background: '#d97706' }} />Loose</span>
+          </div>
+        </div>
+      ) : (
       <div className="lv-bar">
         <div className="lv-seg">
           {[['iso', 'Iso'], ['side', 'Side'], ['top', 'Plan'], ['rear', 'Doors'], ['front', 'Head']].map(([v, label]) => (
@@ -744,6 +893,7 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
           />
         </label>
       </div>
+      )}
 
       {modelLoading && (
         <div style={{
@@ -777,7 +927,40 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
         </div>
       )}
 
+      {/* ---- simple mode: Front/Rear Axle & Truck Angle HUD ---- */}
+      {simple && activeDist && (
+        <div className={`lv-axle-hud ${useUnoptimal ? 'unoptimal' : ''}`}>
+          <div className="lv-axle-hud-head">
+            <span>{useUnoptimal ? '⚠ Unoptimal Load Impact' : '✓ Balanced Axle Load'}</span>
+            <strong className={tilt.isTilted || useUnoptimal ? 'bad' : 'ok'}>
+              {tilt.pitchLabel}
+            </strong>
+          </div>
+          {activeDist.axles.map((a, idx) => {
+            const optAxle = plan.distribution?.axles?.[idx]
+            const isRed = !a.compliant || (useUnoptimal && (tilt.isTilted || (optAxle && a.utilPct > optAxle.utilPct)))
+            return (
+              <div className={`lv-axle-row ${isRed ? 'bad' : 'ok'}`} key={a.id}>
+                <span className="lv-axle-name">
+                  {idx === 0 ? 'Front Axle' : idx === activeDist.axles.length - 1 ? 'Rear Axle' : a.label}
+                </span>
+                <div className="lv-axle-track">
+                  <div className="lv-axle-fill" style={{ width: `${Math.min(a.utilPct, 100)}%` }} />
+                </div>
+                <span className="lv-axle-pct">{a.utilPct.toFixed(0)}%</span>
+                <span className="lv-axle-kg">{Math.round(a.loadKg).toLocaleString('en-IN')} kg</span>
+              </div>
+            )
+          })}
+          <div className="lv-axle-foot">
+            <span>CoG: <strong>{activeDist.cogFractionPct.toFixed(1)}%</strong></span>
+            <span>Roll: <strong className={Math.abs(tilt.rollDeg) >= 0.8 ? 'bad' : ''}>{tilt.rollDeg}°</strong></span>
+          </div>
+        </div>
+      )}
+
       {/* ---- axle + stability readout: top right, HTML not 3D text ---- */}
+      {!simple && (
       <div className="lv-readout">
         {plan.distribution.axles.map(a => (
           <div className={`lv-ro-row ${a.compliant ? (a.utilPct > 90 ? 'warn' : 'ok') : 'bad'}`} key={a.id}>
@@ -815,6 +998,7 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
           </div>
         )}
       </div>
+      )}
 
       {/* ---- unit inspector ---- */}
       {detail && (
@@ -822,10 +1006,21 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
           <div className="lv-inspect-head">
             <span className="lv-swatch" style={{ background: colourFor(detail) }} />
             <strong>{detail.partNo}</strong>
-            <span className="lv-inspect-hu">{detail.huId}</span>
+            <span className="lv-inspect-hu">{getUnitBarcode(detail)}</span>
+            {scannedIds?.has(detail.huId) && <span className="badge badge-success">SCANNED ✓</span>}
             {flagged.has(detail.huId) && <span className="badge badge-danger">EXCEPTION</span>}
             {detail.tight && <span className="badge badge-warning">TIGHT</span>}
             {detail.isReturnAsset && <span className="badge badge-info">BACKHAUL</span>}
+            {onToggleScan && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ marginLeft: 'auto', padding: '2px 8px', fontSize: '11px' }}
+                onClick={() => onToggleScan(detail.huId)}
+              >
+                {scannedIds?.has(detail.huId) ? 'Unscan' : 'Scan ✓'}
+              </button>
+            )}
           </div>
           <div className="lv-inspect-name">{detail.partName}</div>
           <div className="lv-inspect-grid">
@@ -847,6 +1042,7 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
       )}
 
       {/* ---- bottom bar: sequence scrubber + legend in one strip ---- */}
+      {!simple && (
       <div className="lv-foot">
         <button
           className="lv-btn lv-btn-primary"
@@ -906,6 +1102,7 @@ export default function LoadViewport3D({ plan, selectedHuId, onSelectUnit }) {
           ))}
         </span>
       </div>
+      )}
     </div>
   )
 }

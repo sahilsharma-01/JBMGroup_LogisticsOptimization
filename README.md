@@ -153,6 +153,56 @@ JBMGroup_LogisticsOptimization/
 
 ---
 
+## ✅ What the app does today
+
+One screen, **Load Optimizer**: pick the truck, add trolleys / bins / loose parts (or import the SAP delivery list), and see how full the truck is, how much empty air is left, how many trucks are needed versus the usual way of loading, and the rupees saved at your cost per trip. Print the loading sheet for the dock. **Savings Summary** is the one-page view for leadership.
+
+Run it with `cd app && npm install && npm run dev`. No server needed.
+
+## 🏭 Later phase (built, not in the menu): Plan → Load → Prove
+
+| Step | Who | Page | What is recorded |
+|---|---|---|---|
+| Plan | Dispatch planner (PC) | `#plan` (Quick release) | One SAP file per shift, grouped by ship-to. Customers with a saved standard pattern (truck class + lane) are solved, split across trucks if needed, and released in one click |
+| Plan (exceptions) | Dispatch planner | `#loadPlanner` (3D) | New customers, predicted overloads, unplaceable units, or splits above the provable truck bound |
+| Load | Checker at the staging lane or dock door (tablet + scanner) | `#dock` | Truck registration on arrival, every scan, reject, override and undo, append-only |
+| Prove | Plant head | `#results` | Fill, scan compliance, wrong units stopped, weighbridge error, ROI |
+
+### Run at a plant
+```bash
+cd app
+npm install
+npm run build
+LOADIQ_TOKEN=<plant-secret> npm run server   # http://<server-ip>:8787, sqlite in app/data/
+npm test                                      # engine, Code 128, SAP import, dock rules
+```
+For development, run `npm run server` and `npm run dev` in two terminals (Vite proxies `/api`).
+
+### Showcase (demo data)
+```bash
+cd app
+npm run demo        # seeds data/loadiq-demo.db, builds, serves on :8787 with LOADIQ_DEMO=1
+```
+- Three simulated pilot weeks at J2 (≈150 closed trucks on 5 lanes), 3 trucks open at the dock, 5 standard patterns.
+- Every plan is a real engine solve of `public/demo/sap_deliveries_J2_shiftA.csv` (quantities varied per trip); every scan goes through the real dock rules; summaries use the real server code. Simulated: loader behaviour (overrides, staging adoption, wrong units presented), weighbridge spread, QA holds.
+- Screens auto sign in and show a **DEMO DATA** badge. Quick release gets a "Load demo shift" button (includes one wooden-pallet row that SAP import rejects, and one new customer without a pattern).
+- The seeder refuses any database path without "demo" in it; never point `LOADIQ_DEMO=1` at a pilot database.
+
+### Inputs the plant must supply
+- **SAP delivery file**: VL06O item list as CSV/TSV with `Delivery`, `Material`, `Qty`, `Packaging` (or `VBELN`, `MATNR`, `LFIMG`, `VHILM`); optional `Pcs/Pack`, `Net weight`. Packaging codes must exist in the Trolley/Bin master; unknown codes are rejected, never guessed.
+- **Asset tags**: permanent Code 128 tags on returnable packaging in the form `<type>-<serial>` (e.g. `TR-1500-0042`). These need no per-trip paper.
+- **Per-trip labels**: only for stacks (one label per stack of bins, `JBM-<part>-S<seq>`) and loose units without a tag. The dock prints exactly those from "Print labels".
+- **Ship-to column** in the SAP file, so deliveries can be matched to standard patterns.
+- **Scanners**: any USB/Bluetooth keyboard-wedge 1D scanner sending Enter after the code.
+- **Lane data**: trips/day, ₹/trip and contract type (per-trip vs fixed monthly), entered on the Results page.
+
+### Known limits (pilot)
+- One shared token per plant and self-declared user names; move to JBM AD / Entra ID SSO before wider rollout. Serve over HTTPS on anything beyond an isolated plant LAN.
+- SAP is read-only via file import; the OData delivery API and GI write-back are later phases.
+- Axle and GVW figures are predictions from declared weights. The gate weighbridge is the legal check; the Results page tracks prediction error against it.
+- Dashboard, Dispatch Queue, Dock Scheduler and Compliance pages still use seed data and are not part of the pilot navigation.
+
 ## 📄 License & Confidentiality
 
 Proprietary and confidential. Developed for **JBM Group**. All rights reserved.
+

@@ -6,6 +6,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "server": "node --experimental-sqlite server/index.mjs",
+    "demo:seed": "node --experimental-sqlite server/seed-demo.mjs",
+    "demo:server": "LOADIQ_DEMO=1 LOADIQ_DB=data/loadiq-demo.db node --experimental-sqlite server/index.mjs",
+    "demo": "npm run demo:seed && npm run build && npm run demo:server",
+    "test": "node --test \"src/**/*.test.js\"",
     "lint": "oxlint",
     "test": "node --test test/*.test.js",
     "preview": "vite preview"
