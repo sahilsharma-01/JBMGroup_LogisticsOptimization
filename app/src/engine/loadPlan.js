@@ -92,6 +92,7 @@ const SEARCH_GRID = {
   weightBias: ['heavyCentre', 'heavyFront', 'heavyRear'],
   sortOrder: ['heavyFirst', 'areaFirst', 'tallFirst'],
   blockOffsetFraction: [0, 0.06, 0.16],
+  laneFirst: [false, true],
 };
 
 export function solveLoadPlan(vehicleType, orders, helpers, userOptions = {}) {
@@ -119,18 +120,19 @@ export function solveLoadPlan(vehicleType, orders, helpers, userOptions = {}) {
   let best = null;
   const trials = [];
 
+  SEARCH_GRID.laneFirst.forEach(laneFirst => {
   SEARCH_GRID.weightBias.forEach(weightBias => {
     SEARCH_GRID.sortOrder.forEach(sortOrder => {
       SEARCH_GRID.blockOffsetFraction.forEach(blockOffsetFraction => {
         const run = packRun(vehicle, units, {
-          ...options, weightBias, sortOrder, blockOffsetFraction,
+          ...options, weightBias, sortOrder, blockOffsetFraction, laneFirst,
         });
         const dist = computeWeightDistribution(vehicle, run.placements);
         const lifo = auditUnloadSequence(run.placements);
         const scored = scoreCandidate(vehicle, run, dist, lifo, totalGoodsVolumeM3);
         const worstAxleUtilPct = Math.max(...dist.axles.map(a => a.utilPct));
         const trial = {
-          label: `${weightBias}/${sortOrder}/+${Math.round(blockOffsetFraction * 100)}%`,
+          label: `${weightBias}/${sortOrder}/+${Math.round(blockOffsetFraction * 100)}%${laneFirst ? '/lanes' : ''}`,
           worstAxleUtilPct,
           feasible: run.rejected.length === 0 && dist.axleCompliant && run.validation.ok,
           weightBias,
@@ -151,6 +153,7 @@ export function solveLoadPlan(vehicleType, orders, helpers, userOptions = {}) {
         }
       });
     });
+  });
   });
 
   return enrich(vehicle, best, {
@@ -657,6 +660,7 @@ export function planFleetSplit(vehicleType, orders, helpers, options = {}, maxTr
 
     trips.push({
       trip: t + 1,
+      plan,
       orderLines: [...seatedByOrder.entries()].map(([orderId, bins]) => ({ orderId, bins })),
       unitsPlaced: plan.kpi.unitsPlaced,
       massKg: plan.distribution.cargoMassKg,

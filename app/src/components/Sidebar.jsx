@@ -16,56 +16,36 @@ export default function Sidebar({ activePage, onNavigate }) {
 
       {/* Navigation Sections */}
       <nav className="sidebar-nav">
-        <div className="nav-section-label">EXECUTIVE OVERVIEW</div>
-        <div
-          className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`}
-          onClick={() => onNavigate('dashboard')}
-        >
-          <span className="nav-item-icon">📊</span>
-          <span>Plant Control Tower</span>
-        </div>
-
-        <div className="nav-section-label">OUTBOUND & JIT LOGISTICS</div>
+        <div className="nav-section-label">LOAD OPTIMIZATION</div>
         <div
           className={`nav-item ${activePage === 'loadPlanner' ? 'active' : ''}`}
           onClick={() => onNavigate('loadPlanner')}
         >
           <span className="nav-item-icon">📦</span>
-          <span>Volumetric Load Planner</span>
-          <span className="nav-badge-pill">12</span>
+          <span>3D Load Optimizer</span>
         </div>
+
+        <div className="nav-section-label">OPERATIONS</div>
         <div
-          className={`nav-item ${activePage === 'dockScheduler' ? 'active' : ''}`}
-          onClick={() => onNavigate('dockScheduler')}
+          className={`nav-item ${activePage === 'dashboard' ? 'active' : ''}`}
+          onClick={() => onNavigate('dashboard')}
         >
-          <span className="nav-item-icon">🏗️</span>
-          <span>Dock & Bay Scheduler</span>
-          <span className="nav-dot-amber"></span>
+          <span className="nav-item-icon">📊</span>
+          <span>Control Tower</span>
         </div>
         <div
           className={`nav-item ${activePage === 'dispatchQueue' ? 'active' : ''}`}
           onClick={() => onNavigate('dispatchQueue')}
         >
           <span className="nav-item-icon">🚀</span>
-          <span>Dispatch & Gate Pass</span>
-          <span className="nav-badge-pill">3</span>
+          <span>Dispatch Queue</span>
         </div>
-        <div
-          className={`nav-item ${activePage === 'compliance' ? 'active' : ''}`}
-          onClick={() => onNavigate('compliance')}
-        >
-          <span className="nav-item-icon">🛡️</span>
-          <span>CMVR & E-Way Engine</span>
-          <span className="nav-badge-pass">PASS</span>
-        </div>
-
-        <div className="nav-section-label">ASSETS & RETURNABLE PACKAGING</div>
         <div
           className={`nav-item ${activePage === 'fleet' ? 'active' : ''}`}
           onClick={() => onNavigate('fleet')}
         >
           <span className="nav-item-icon">🚚</span>
-          <span>Fleet & Stillages</span>
+          <span>Fleet & Truck Classes</span>
         </div>
       </nav>
 
